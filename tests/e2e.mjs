@@ -4,10 +4,13 @@ import {spawn} from "child_process";
 const PORT=3199,DBG=9399;
 const srv=spawn("node",["server/server.js"],{env:{...process.env,PORT:String(PORT)}});
 const bin=process.env.CHROME||"google-chrome";
-const ch=spawn(bin,["--headless","--no-sandbox","--disable-gpu",`--remote-debugging-port=${DBG}`,"--window-size=420,900","about:blank"]);
+const ch=spawn(bin,["--headless","--no-sandbox","--disable-gpu","--disable-dev-shm-usage",`--remote-debugging-port=${DBG}`,"--window-size=420,900","about:blank"]);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-await sleep(2500);
-const tabs=await (await fetch(`http://localhost:${DBG}/json`)).json();
+// Wait for Chrome DevTools with retries: a fixed 2.5s sleep is not enough on a
+// cold CI runner and fails with ECONNREFUSED.
+let tabs;
+for (let i = 0; i < 120; i++) { try { tabs = await (await fetch(`http://localhost:${DBG}/json`)).json(); if (tabs.find(t => t.type === "page")) break; } catch {} await sleep(250); }
+if (!tabs || !tabs.find(t => t.type === "page")) { ch.kill("SIGKILL"); srv.kill("SIGKILL"); throw new Error("chrome not up after 30s"); }
 const ws=new WebSocket(tabs.find(t=>t.type==="page").webSocketDebuggerUrl);await new Promise(r=>ws.onopen=r);
 let id=0;const pend={};
 ws.onmessage=e=>{const m=JSON.parse(e.data);if(m.method==="Page.javascriptDialogOpening")ws.send(JSON.stringify({id:90000+(id++),method:"Page.handleJavaScriptDialog",params:{accept:true}}));if(m.id&&pend[m.id])pend[m.id](m)};
